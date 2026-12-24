@@ -1,4 +1,4 @@
-# OpenLab 0.4 beta
+# OpenLab 0.5 beta
 
 Push lên GitHub, mở tab Actions, tải artifact theo hệ điều hành.
 

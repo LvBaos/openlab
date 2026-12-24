@@ -24,7 +24,8 @@ struct Engine : AudioAppComponent {
   std::atomic<bool> playing { false }, recording { false }, mon { false }, click { false };
   std::atomic<int64> pos { 0 }; int64 recStart = 0; int recLen = 0, recTrack = 0, latency = 0;
   double rate = 0, bpm = 120, scroll = 0; int sel = 0, selClip = -1, drag = 0; int64 grab = 0; Clip before;
-  bool snapOn = false;
+  bool snapOn = false; String notes; std::atomic<float> master { 1.0f }, peak { 0 }; std::atomic<bool> keysOn { false };
+  virtual void instrument (float*, int) {}
   virtual void select (int) = 0;
   using State = std::vector<std::vector<Clip>>; std::vector<State> undos, redos;
   State snapshot() { State s; for (auto& t : tracks) s.push_back (t->clips); return s; }
@@ -85,9 +86,11 @@ struct Engine : AudioAppComponent {
     for (int done = 0; done < info.numSamples;) {
       int n = jmin (512, info.numSamples - done), at = info.startSample + done; int64 p = pos;
       input.copyFrom (0, 0, out, 0, at, n); out.clear (at, n);
+      if (keysOn) { if (! mon) input.clear(); instrument (input.getWritePointer (0), n); }
       if (recording) { int c = jmin (n, take.getNumSamples() - recLen); take.copyFrom (0, recLen, input, 0, 0, c); recLen += c; }
       bool run = playing;
-      mix (out, at, n, p, run, mon ? input.getReadPointer (0) : nullptr);
+      mix (out, at, n, p, run, (mon || keysOn) ? input.getReadPointer (0) : nullptr);
+      out.applyGain (at, n, master); peak = jmax (peak.load(), out.getMagnitude (at, n));
       if (run) {
         double beat = rate * 60 / bpm;
         if (click) for (int i = 0; i < n; ++i) { double x = std::fmod (double (p + i), beat);
@@ -131,7 +134,7 @@ struct Engine : AudioAppComponent {
   void import (const File& f) { if (rate <= 0) return; if (auto a = readAudio (f)) { mark(); const ScopedLock sl (lock); cur().clips.push_back ({ a, pos, 0, a->getNumSamples() }); repaint(); }
     else AlertWindow::showMessageBoxAsync (MessageBoxIconType::WarningIcon, "OpenLab", "Cannot read this file"); }
   void save (const File& f) {
-    XmlElement x ("openlab"); x.setAttribute ("bpm", bpm);
+    XmlElement x ("openlab"); x.setAttribute ("bpm", bpm); x.setAttribute ("notes", notes); x.setAttribute ("master", master.load());
     auto dir = f.getSiblingFile (f.getFileNameWithoutExtension() + "_audio"); dir.createDirectory(); int n = 0;
     for (auto& t : tracks) {
       auto* e = x.createNewChildElement ("track");
@@ -149,7 +152,7 @@ struct Engine : AudioAppComponent {
   }
   void load (const File& f) {
     auto x = parseXML (f); if (x == nullptr || ! x->hasTagName ("openlab")) return;
-    const ScopedLock sl (lock); tracks.clear(); undos.clear(); redos.clear(); pos = 0; bpm = x->getDoubleAttribute ("bpm", 120);
+    const ScopedLock sl (lock); tracks.clear(); undos.clear(); redos.clear(); pos = 0; bpm = x->getDoubleAttribute ("bpm", 120); notes = x->getStringAttribute ("notes"); master = (float) x->getDoubleAttribute ("master", 1.0);
     auto dir = f.getSiblingFile (f.getFileNameWithoutExtension() + "_audio");
     for (auto* e : x->getChildIterator()) {
       addTrack(); auto& t = cur();
@@ -167,7 +170,7 @@ struct Engine : AudioAppComponent {
     if (end == 0) return;
     AudioBuffer<float> out (2, int (end + int64 (rate * 2))); out.clear();
     for (int i = 0; i < out.getNumSamples(); i += 512) mix (out, i, jmin (512, out.getNumSamples() - i), i, true, nullptr);
-    writeWav (f, out);
+    out.applyGain (master); writeWav (f, out);
     for (auto& t : tracks) t->chain.prepare (rate, 512);
   }
 };
