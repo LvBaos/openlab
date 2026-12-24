@@ -29,7 +29,7 @@ struct EffectsPanel : Component {
     for (int f = 1; f < NumFx; ++f) if (p.on[f]) {
       auto* c = cards.add (new Card()); c->name = names[f]; makeKnob (c->knob); c->knob.setValue (p.amt[f], dontSendNotification);
       c->knob.onValueChange = [this, c, f] { e.cur().params.amt[f] = (float) c->knob.getValue(); };
-      c->close.onClick = [this, f] { e.cur().params.on[f] = false; MessageManager::callAsync ([safe = SafePointer<EffectsPanel> (this)] { if (safe != nullptr) safe->refresh(); }); };
+      c->close.onClick = [this, f, safe = SafePointer<EffectsPanel> (this)] { e.cur().params.on[f] = false; MessageManager::callAsync ([safe] { if (safe != nullptr) safe->refresh(); }); };
       c->addAndMakeVisible (c->knob); c->addAndMakeVisible (c->close); strip.addAndMakeVisible (c);
     }
     resized();
