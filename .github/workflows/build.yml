@@ -15,5 +15,5 @@ jobs:
       - run: cmake --build build --config Release --parallel 4
       - uses: actions/upload-artifact@v4
         with:
-          name: OpenLab-0.1-beta-${{ runner.os }}
+          name: OpenLab-0.3-beta-${{ runner.os }}
           path: build/OpenLab_artefacts/Release/
