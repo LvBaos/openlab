@@ -70,7 +70,7 @@ struct MainComponent : Timeline, Timer, FileDragAndDropTarget {
     m.showMenuAsync (PopupMenu::Options().withTargetComponent (bMenu), [this] (int id) {
       if (id == 1) pick ("*.wav;*.mp3;*.m4a;*.mp4;*.aac;*.flac;*.ogg;*.aiff", false, [this] (File f) { import (f); });
       if (id == 2) pick ("*.openlab", false, [this] (File f) { openProject (f); });
-      if (id == 3) pick ("*.openlab", true, [this] (File f) { { auto file = f.withFileExtension ("openlab"); save (file); undos.clear(); remember (file); });
+      if (id == 3) pick ("*.openlab", true, [this] (File f) { auto file = f.withFileExtension ("openlab"); save (file); undos.clear(); remember (file); });
       if (id == 4) pick ("*.wav", true, [this] (File f) { exportMix (f.withFileExtension ("wav")); });
       if (id == 5) { auto* s = new AudioDeviceSelectorComponent (deviceManager, 1, 2, 2, 2, false, false, false, false);
         s->setSize (500, 400); DialogWindow::LaunchOptions o; o.content.setOwned (s); o.dialogTitle = "Audio"; o.launchAsync(); }
