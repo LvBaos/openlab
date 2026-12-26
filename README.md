@@ -1,5 +1,5 @@
-# OpenLab 0.5 beta
+# OpenLab
 
-Push lên GitHub, mở tab Actions, tải artifact theo hệ điều hành.
+Build: push lên main. Phát hành: git tag v0.6.0 && git push origin v0.6.0
 
-License: AGPL-3.0 (theo giấy phép mã nguồn mở của JUCE).
+License: AGPL-3.0

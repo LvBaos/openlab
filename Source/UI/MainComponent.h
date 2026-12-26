@@ -3,10 +3,12 @@
 #include "AutoPitchPanel.h"
 #include "EffectsPanel.h"
 #include "Extras.h"
+#include "StartScreen.h"
+#include "Updater.h"
 using namespace juce;
 struct MainComponent : Timeline, Timer, FileDragAndDropTarget {
   Theme theme; AutoPitchPanel tune { *this }; EffectsPanel fx { *this };
-  EditPanel editor { *this }; DrumPanel drums { *this }; KeysPanel keys; TextEditor lyrics; Slider vol; float level = 0; int frame = 0;
+  EditPanel editor { *this }; DrumPanel drums { *this }; KeysPanel keys; TextEditor lyrics; StartScreen home; Slider vol; float level = 0; int frame = 0;
   TextButton tabEdit { "Editor" }, tabDrum { "Drums" }, tabKeys { "Keys" }, tabNote { "Lyrics" };
   static PropertiesFile::Options prefOptions() { PropertiesFile::Options o; o.applicationName = "OpenLab"; o.filenameSuffix = "settings"; o.osxLibrarySubFolder = "Application Support"; return o; }
   PropertiesFile prefs { prefOptions() }; bool animate = prefs.getBoolValue ("animate", true);
@@ -33,7 +35,26 @@ struct MainComponent : Timeline, Timer, FileDragAndDropTarget {
     { int i = 0; for (auto* b : { &tabTune, &tabFx, &tabEdit, &tabDrum, &tabKeys, &tabNote }) { b->onClick = [this, i] { showTab (i); }; ++i; } }
     fx.preset = [this] (int id) { applyPreset (id); };
     for (auto* c : getChildren()) c->setWantsKeyboardFocus (false);
-    setWantsKeyboardFocus (true); addTrack(); showTab (0); setSize (1000, 640); setAudioChannels (1, 2); startTimerHz (30);
+    setWantsKeyboardFocus (true); addAndMakeVisible (home); setupHome(); addTrack(); showTab (0); setSize (1000, 640); setAudioChannels (1, 2); startTimerHz (30); if (prefs.getBoolValue ("autoUpdate", true)) checkForUpdate (false);
+  }
+  void setupHome() {
+    home.recent.restoreFromString (prefs.getValue ("recent")); home.refresh();
+    home.onNew = [this] { guard ([this] { newProject(); home.setVisible (false); }); };
+    home.onBrowse = [this] { pick ("*.openlab", false, [this] (File f) { openProject (f); }); };
+    home.onOpen = [this] (File f) { openProject (f); };
+    home.onBack = [this] { home.setVisible (false); };
+  }
+  // ask before throwing away edits
+  void guard (std::function<void()> go) {
+    if (undos.empty()) { go(); return; }
+    AlertWindow::showOkCancelBox (MessageBoxIconType::QuestionIcon, "OpenLab", "Discard changes that are not saved?", "Discard", "Cancel", nullptr,
+      ModalCallbackFunction::create ([go] (int ok) { if (ok) go(); }));
+  }
+  void remember (const File& f) { home.recent.addFile (f); prefs.setValue ("recent", home.recent.toString()); home.refresh(); }
+  void openProject (File f) { guard ([this, f] { if (! f.existsAsFile() || rate <= 0) return; playing = false; load (f); remember (f); home.setVisible (false); }); }
+  void newProject() {
+    const ScopedLock sl (lock); playing = false; recording = false; tracks.clear(); undos.clear(); redos.clear();
+    pos = 0; scroll = 0; bpm = 120; master = 1.0f; notes.clear(); addTrack();
   }
   ~MainComponent() override { shutdownAudio(); setLookAndFeel (nullptr); }
   void showTab (int t) {
@@ -44,18 +65,22 @@ struct MainComponent : Timeline, Timer, FileDragAndDropTarget {
   }
   void select (int i) override { sel = i; selClip = -1; gain.setValue (cur().gain, dontSendNotification); pan.setValue (cur().pan, dontSendNotification); tune.refresh(); fx.refresh(); lyrics.setText (notes, false); vol.setValue (master, dontSendNotification); tempo.setValue (bpm, dontSendNotification); repaint(); }
   void menu() {
-    PopupMenu m; const char* items[] = { "Import audio", "Open project", "Save project", "Export WAV", "Audio device", "Split (S)", "Duplicate (D)", "Delete clip", "Delete track", "Animations" };
-    for (int i = 0; i < 10; ++i) m.addItem (i + 1, items[i], true, i == 9 && animate);
+    PopupMenu m; const char* items[] = { "Import audio", "Open project", "Save project", "Export WAV", "Audio device", "Split (S)", "Duplicate (D)", "Delete clip", "Delete track", "Animations", "Home / Projects", "Check for updates", "Auto check updates" };
+    for (int i = 0; i < 13; ++i) m.addItem (i + 1, items[i], true, (i == 9 && animate) || (i == 12 && prefs.getBoolValue ("autoUpdate", true)));
     m.showMenuAsync (PopupMenu::Options().withTargetComponent (bMenu), [this] (int id) {
       if (id == 1) pick ("*.wav;*.mp3;*.m4a;*.mp4;*.aac;*.flac;*.ogg;*.aiff", false, [this] (File f) { import (f); });
-      if (id == 2) pick ("*.openlab", false, [this] (File f) { load (f); });
-      if (id == 3) pick ("*.openlab", true, [this] (File f) { save (f.withFileExtension ("openlab")); });
+      if (id == 2) pick ("*.openlab", false, [this] (File f) { openProject (f); });
+      if (id == 3) pick ("*.openlab", true, [this] (File f) { { auto file = f.withFileExtension ("openlab"); save (file); undos.clear(); remember (file); });
       if (id == 4) pick ("*.wav", true, [this] (File f) { exportMix (f.withFileExtension ("wav")); });
       if (id == 5) { auto* s = new AudioDeviceSelectorComponent (deviceManager, 1, 2, 2, 2, false, false, false, false);
         s->setSize (500, 400); DialogWindow::LaunchOptions o; o.content.setOwned (s); o.dialogTitle = "Audio"; o.launchAsync(); }
-      if (id == 6) split(); if (id == 7) duplicate(); if (id == 8) erase(); if (id == 9) dropTrack(); if (id == 10) { animate = ! animate; prefs.setValue ("animate", animate); bRec.setAlpha (1); } });
+      if (id == 6) split(); if (id == 7) duplicate(); if (id == 8) erase(); if (id == 9) dropTrack(); if (id == 10) { animate = ! animate; prefs.setValue ("animate", animate); bRec.setAlpha (1); }
+      if (id == 11) { home.refresh(); home.setVisible (true); home.toFront (false); }
+      if (id == 12) checkForUpdate (true);
+      if (id == 13) prefs.setValue ("autoUpdate", ! prefs.getBoolValue ("autoUpdate", true)); });
   }
   bool keyPressed (const KeyPress& k) override {
+    if (home.isVisible()) return false;
     if (k.getModifiers().isCommandDown()) { if (k.getKeyCode() == 'Z') bUndo.onClick(); else if (k.getKeyCode() == 'Y') bRedo.onClick(); else return false; return true; }
     if (k == KeyPress::spaceKey) bPlay.onClick(); else if (k.getKeyCode() == 'R') bRec.onClick(); else if (k.getKeyCode() == 'S') split();
     else if (k.getKeyCode() == 'D') duplicate(); else if (k == KeyPress::deleteKey || k == KeyPress::backspaceKey) erase(); else return false;
@@ -68,7 +93,8 @@ struct MainComponent : Timeline, Timer, FileDragAndDropTarget {
   }
   void filesDropped (const StringArray& files, int x, int y) override {
     if (recording || rate <= 0) return;
-    if (File (files[0]).hasFileExtension ("openlab")) { playing = false; load (File (files[0])); return; }
+    if (File (files[0]).hasFileExtension ("openlab")) { playing = false; openProject (File (files[0])); return; }
+    home.setVisible (false);
     const int64 at = snap (toSample (x)); int row = jmax (0, (y - rulerY - 20) / rowH);
     for (auto& path : files) {
       if (! isInterestedInFileDrag (StringArray (path)) || File (path).hasFileExtension ("openlab")) continue;
@@ -84,7 +110,7 @@ struct MainComponent : Timeline, Timer, FileDragAndDropTarget {
     g.drawText (String::formatted ("%02d:%02d", s / 60, s % 60), getWidth() / 2 + 110, 10, 70, 30, Justification::centred);
   }
   void resized() override {
-    auto a = getLocalBounds(); auto top = a.removeFromTop (50).reduced (6, 9);
+    home.setBounds (getLocalBounds()); auto a = getLocalBounds(); auto top = a.removeFromTop (50).reduced (6, 9);
     for (auto* c : { &bMenu, &bUndo, &bRedo }) c->setBounds (top.removeFromLeft (60).reduced (2));
     tempo.setBounds (top.removeFromLeft (90).reduced (2)); vol.setBounds (top.removeFromLeft (100).reduced (2));
     int x = getWidth() / 2 - 80; for (auto* c : { &bStart, &bPlay, &bRec }) { c->setBounds (x, top.getY(), 60, top.getHeight()); x += 64; }
